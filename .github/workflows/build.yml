@@ -16,10 +16,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev python3 unzip wget zip zstd
 
-      - name: Clone RMX1801 4.19 kernel source and verify OTG hooks
+      - name: Clone RMX1801 4.19 branch and verify OTG hooks
         run: |
-          git clone --depth=1 https://github.com/Realme-2-Pro-Resources/kernel_realme_sdm660.git kernel
+          git ls-remote --heads https://github.com/Realme-2-Pro-Resources/kernel_realme_sdm660.git
+          BRANCH=$(git ls-remote --heads https://github.com/Realme-2-Pro-Resources/kernel_realme_sdm660.git | awk '{print $2}' | sed 's|refs/heads/||' | grep -E '4\.19|cip|st20' | head -n 1)
+          echo "Selected 4.19 branch: $BRANCH"
+          git clone --depth=1 -b "$BRANCH" https://github.com/Realme-2-Pro-Resources/kernel_realme_sdm660.git kernel
           cd kernel
+          head -n 5 Makefile
           echo "Latest kernel commit: $(git log -1 --oneline)"
           grep -rn "oppo_get_otg_switch_status" drivers/
 
@@ -35,12 +39,11 @@ jobs:
         run: |
           cd kernel
           curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash
+          echo "=== BakaSU Kconfig ==="
+          cat drivers/kernelsu/Kconfig
           git clone --depth=1 -b kernel-4.19 https://gitlab.com/simonpunk/susfs4ksu.git ../susfs4ksu
           cp -r ../susfs4ksu/kernel_patches/fs/* fs/
           cp -r ../susfs4ksu/kernel_patches/include/linux/* include/linux/
-          if [ -d KernelSU ] && [ -f ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch ]; then
-            (cd KernelSU && patch -p1 --no-backup-if-mismatch < ../../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true)
-          fi
           patch -p1 --no-backup-if-mismatch < ../susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
           find . -name "*.rej" -print -exec cat {} + > ../susfs_rejects.log
           cat ../susfs_rejects.log
@@ -51,6 +54,7 @@ jobs:
           cd kernel
           ./scripts/config --file .config \
             -e KSU \
+            -e KSU_MANUAL_HOOK \
             -e KSU_SUSFS \
             -e KSU_SUSFS_SUS_PATH \
             -e KSU_SUSFS_SUS_MOUNT \
@@ -64,11 +68,10 @@ jobs:
             -e KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
             -e KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
             -e KSU_SUSFS_OPEN_REDIRECT \
-            -d KSU_MANUAL_HOOK \
             -d KPROBES
           export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
-          make O=out ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
-          cp .config out/.config
+          yes "" | make O=out ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1 oldconfig
+          cp out/.config .config
 
       - name: Compile kernel
         id: compile
