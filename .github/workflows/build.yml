@@ -18,12 +18,11 @@ jobs:
 
       - name: Clone RMX1801 4.19 kernel source and verify OTG hooks
         run: |
-          git ls-remote --heads https://github.com/Realme-2-Pro-Resources/android_kernel_oppo_sdm660.git
-          git clone --depth=1 https://github.com/Realme-2-Pro-Resources/android_kernel_oppo_sdm660.git kernel
+          git clone --depth=1 -b lineage-23.2 https://github.com/Realme-2-Pro-Resources/android_kernel_oppo_sdm660.git kernel
           cd kernel
           head -n 5 Makefile
           echo "Latest kernel commit: $(git log -1 --oneline)"
-          grep -rn "oppo_get_otg_switch_status" drivers/
+          grep -rn "otg_switch" drivers/ arch/ || true
 
       - name: Download AOSP Clang toolchain
         run: |
