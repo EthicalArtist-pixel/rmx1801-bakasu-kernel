@@ -82,7 +82,7 @@ jobs:
                "susfs_mnt_id_backup")
           ])
 
-          # 4. fs/namespace.c (Force-apply the 4 rejected SUSFS hunks: #1, #7, #9, #10)
+          # 4. fs/namespace.c (Apply the 4 rejected SUSFS hunks: #1, #7, #9, #10)
           patch_file("fs/namespace.c", [
               ("Hunk #1: namespace headers & ida",
                "#include \"pnode.h\"\n#include \"internal.h\"",
@@ -95,12 +95,22 @@ jobs:
               ("Hunk #9: clone_mnt susfs alloc",
                "static struct mount *clone_mnt(struct mount *old, struct dentry *root,\n\t\t\t\t\tint flag)\n{\n\tstruct super_block *sb = old->mnt.mnt_sb;\n\tstruct mount *mnt;\n\tint err;\n\n\tmnt = alloc_vfsmnt(old->mnt_devname);",
                "static struct mount *clone_mnt(struct mount *old, struct dentry *root,\n\t\t\t\t\tint flag)\n{\n\tstruct super_block *sb = old->mnt.mnt_sb;\n\tstruct mount *mnt;\n\tint err;\n\n#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n\tbool is_current_ksu_domain = susfs_is_current_ksu_domain();\n\tbool is_current_zygote_domain = susfs_is_current_zygote_domain();\n\n\tif (unlikely(is_current_ksu_domain)) {\n\t\tif (!(flag & CL_COPY_MNT_NS)) {\n\t\t\tmnt = alloc_vfsmnt(old->mnt_devname, true, 0);\n\t\t\tgoto bypass_orig_flow;\n\t\t}\n\t\tmnt = alloc_vfsmnt(old->mnt_devname, true, old->mnt_id);\n\t\tif (mnt) {\n\t\t\tmnt->mnt.susfs_mnt_id_backup = DEFAULT_SUS_MNT_ID_FOR_KSU_PROC_UNSHARE;\n\t\t}\n\t\tgoto bypass_orig_flow;\n\t}\n\tif (likely(is_current_zygote_domain) && (old->mnt_id >= DEFAULT_SUS_MNT_ID)) {\n\t\tmnt = alloc_vfsmnt(old->mnt_devname, true, 0);\n\t\tgoto bypass_orig_flow;\n\t}\n\tif ((flag & CL_COPY_MNT_NS) && (old->mnt_id >= DEFAULT_SUS_MNT_ID)) {\n\t\tmnt = alloc_vfsmnt(old->mnt_devname, true, 0);\n\t\tgoto bypass_orig_flow;\n\t}\n\tmnt = alloc_vfsmnt(old->mnt_devname, false, 0);\nbypass_orig_flow:\n#else\n\tmnt = alloc_vfsmnt(old->mnt_devname);\n#endif",
-               None),
-              ("Hunk #10: clone_mnt zygote reorder",
-               "\tmnt->mnt_mountpoint = mnt->mnt.mnt_root;\n\tmnt->mnt_parent = mnt;\n\tlock_mount_hash();",
-               "\tmnt->mnt_mountpoint = mnt->mnt.mnt_root;\n\tmnt->mnt_parent = mnt;\n\n#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n\tif (likely(is_current_zygote_domain) && !(flag & CL_ZYGOTE_COPY_MNT_NS)) {\n\t\tmnt->mnt.susfs_mnt_id_backup = mnt->mnt_id;\n\t\tmnt->mnt_id = current->susfs_last_fake_mnt_id++;\n\t}\n#endif\n\n\tlock_mount_hash();",
                None)
           ])
+
+          # Hunk #10: Hunk #8 already inserted susfs_is_current_zygote_domain() before lock_mount_hash() in clone_mnt;
+          # update that exact block inside clone_mnt so it uses the cached is_current_zygote_domain and CL_ZYGOTE_COPY_MNT_NS
+          with open("fs/namespace.c", "r", encoding="utf-8") as f:
+              ns = f.read()
+          cm_idx = ns.index("static struct mount *clone_mnt(")
+          cm_tail = ns[cm_idx:]
+          old_h8 = "if (susfs_is_current_zygote_domain()) {"
+          new_h10 = "if (likely(is_current_zygote_domain) && !(flag & CL_ZYGOTE_COPY_MNT_NS)) {"
+          assert old_h8 in cm_tail, "[FAIL] fs/namespace.c: Hunk #8 zygote block not found inside clone_mnt"
+          ns = ns[:cm_idx] + cm_tail.replace(old_h8, new_h10, 1)
+          with open("fs/namespace.c", "w", encoding="utf-8") as f:
+              f.write(ns)
+          print("[OK]   fs/namespace.c: Hunk #10: clone_mnt zygote reorder")
 
           # 5. BakaSU SUSFS inline hooks
           patch_file("kernel/sys.c", [
