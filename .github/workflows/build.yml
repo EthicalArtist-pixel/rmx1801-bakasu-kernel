@@ -156,28 +156,7 @@ jobs:
           patch_file("include/linux/susfs_def.h", [
               ("SUSFS v2.0.0 magic & command IDs",
                "#endif // #ifndef KSU_SUSFS_DEF_H",
-               """#ifndef SUSFS_MAGIC
-#define SUSFS_MAGIC 0xFAFA1122
-#endif
-#ifndef CMD_SUSFS_ADD_SUS_PATH_LOOP
-#define CMD_SUSFS_ADD_SUS_PATH_LOOP 0x55553
-#endif
-#ifndef CMD_SUSFS_SET_SUS_PATH_UID_FILTER
-#define CMD_SUSFS_SET_SUS_PATH_UID_FILTER 0x55554
-#endif
-#ifndef CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS
-#define CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS 0x55561
-#endif
-#ifndef CMD_SUSFS_ADD_SUS_MAP
-#define CMD_SUSFS_ADD_SUS_MAP 0x60020
-#endif
-#ifndef CMD_SUSFS_SET_PRIORITY_UID_FILTER
-#define CMD_SUSFS_SET_PRIORITY_UID_FILTER 0x60021
-#endif
-#ifndef CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING
-#define CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING 0x60010
-#endif
-#endif // #ifndef KSU_SUSFS_DEF_H""",
+               "#ifndef SUSFS_MAGIC\n#define SUSFS_MAGIC 0xFAFA1122\n#endif\n#ifndef CMD_SUSFS_ADD_SUS_PATH_LOOP\n#define CMD_SUSFS_ADD_SUS_PATH_LOOP 0x55553\n#endif\n#ifndef CMD_SUSFS_SET_SUS_PATH_UID_FILTER\n#define CMD_SUSFS_SET_SUS_PATH_UID_FILTER 0x55554\n#endif\n#ifndef CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS\n#define CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS 0x55561\n#endif\n#ifndef CMD_SUSFS_ADD_SUS_MAP\n#define CMD_SUSFS_ADD_SUS_MAP 0x60020\n#endif\n#ifndef CMD_SUSFS_SET_PRIORITY_UID_FILTER\n#define CMD_SUSFS_SET_PRIORITY_UID_FILTER 0x60021\n#endif\n#ifndef CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING\n#define CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING 0x60010\n#endif\n#endif // #ifndef KSU_SUSFS_DEF_H",
                "SUSFS_MAGIC")
           ])
 
