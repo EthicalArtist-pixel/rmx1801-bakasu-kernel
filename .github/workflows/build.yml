@@ -60,13 +60,14 @@ jobs:
           export PATH="$(dirname "$CLANG_BIN"):$PATH"
           clang --version | head -n 2
 
-      - name: Integrate BakaSU and inline hooks (No SUSFS)
+      - name: Integrate BakaSU and audit manual hooks in one pass
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/kernel"
 
           curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash
-          grep -rn -C 3 "ksu_handle_newfstat_ret" KernelSU/ || true
+          echo "=== manual_hook_check.mk checks ==="
+          grep -rn "check_ksu_hook" KernelSU/ || true
 
           python3 - << 'PYEOF'
           import glob, re
@@ -119,41 +120,41 @@ jobs:
               "ksu_handle_stat(&dfd, &filename, &flags)"
           )
 
-          # Independently ensure ksu_handle_newfstat_ret declaration & call in fs/stat.c
-          newfstat_decl = ""
-          newfstat_call = ""
-          sig_re = re.compile(
-              r"(?:extern\s+|static\s+|__attribute__\s*\(\([^;]*\)\)\s*)*"
-              r"(void|int|long)\s+\*?\s*\bksu_handle_newfstat_ret\s*\(([^;{}]*)\)\s*[;\{]",
-              re.MULTILINE,
-          )
-          for p in glob.glob("KernelSU/**/*.[ch]", recursive=True):
-              with open(p, "r", encoding="utf-8", errors="ignore") as f:
-                  txt = f.read()
-              m = sig_re.search(txt)
-              if m:
-                  ret_type = m.group(1)
-                  args_part = " ".join(m.group(2).split())
-                  newfstat_decl = f"extern {ret_type} ksu_handle_newfstat_ret({args_part});\n"
-                  params = [x.strip() for x in args_part.split(",") if x.strip() and x.strip() != "void"]
-                  zero_args = ["NULL" if ("*" in prm or "[" in prm) else "0" for prm in params]
-                  newfstat_call = f"\tksu_handle_newfstat_ret({', '.join(zero_args)});\n"
-                  print(f"[INFO] Signature in {p}: {newfstat_decl.strip()} -> call: {newfstat_call.strip()}")
-                  break
+          def ensure_stat_ret_hook(func_name):
+              sig_re = re.compile(
+                  r"(?:extern\s+|static\s+|__attribute__\s*\(\([^;]*\)\)\s*)*"
+                  r"(void|int|long)\s+\*?\s*\b" + re.escape(func_name) + r"\s*\(([^;{}]*)\)\s*[;\{]",
+                  re.MULTILINE,
+              )
+              for p in glob.glob("KernelSU/**/*.[ch]", recursive=True):
+                  with open(p, "r", encoding="utf-8", errors="ignore") as f:
+                      txt = f.read()
+                  m = sig_re.search(txt)
+                  if m:
+                      ret_type = m.group(1)
+                      args_part = " ".join(m.group(2).split())
+                      decl = f"extern {ret_type} {func_name}({args_part});\n"
+                      params = [x.strip() for x in args_part.split(",") if x.strip() and x.strip() != "void"]
+                      zero_args = ["NULL" if ("*" in prm or "[" in prm) else "0" for prm in params]
+                      call_line = f"\t{func_name}({', '.join(zero_args)});"
+                      print(f"[INFO] {func_name} in {p}: {decl.strip()} -> {call_line.strip()}")
+                      ensure_block(
+                          "fs/stat.c",
+                          "int vfs_statx(int dfd, const char __user *filename, int flags,\n\t      struct kstat *stat, u32 request_mask)\n{",
+                          f"{decl}\nint vfs_statx(int dfd, const char __user *filename, int flags,\n\t      struct kstat *stat, u32 request_mask)\n{{",
+                          decl.strip()
+                      )
+                      ensure_block(
+                          "fs/stat.c",
+                          "\tksu_handle_stat(&dfd, &filename, &flags);",
+                          f"\tksu_handle_stat(&dfd, &filename, &flags);\n{call_line}",
+                          f"{func_name}("
+                      )
+                      return
+              print(f"[WARN] {func_name} not found in KernelSU/")
 
-          if newfstat_decl and newfstat_call:
-              ensure_block(
-                  "fs/stat.c",
-                  "int vfs_statx(int dfd, const char __user *filename, int flags,\n\t      struct kstat *stat, u32 request_mask)\n{",
-                  f"{newfstat_decl}\nint vfs_statx(int dfd, const char __user *filename, int flags,\n\t      struct kstat *stat, u32 request_mask)\n{{",
-                  newfstat_decl.strip()
-              )
-              ensure_block(
-                  "fs/stat.c",
-                  "\tksu_handle_stat(&dfd, &filename, &flags);",
-                  f"\tksu_handle_stat(&dfd, &filename, &flags);\n{newfstat_call.rstrip()}",
-                  "ksu_handle_newfstat_ret("
-              )
+          ensure_stat_ret_hook("ksu_handle_newfstat_ret")
+          ensure_stat_ret_hook("ksu_handle_fstat64_ret")
 
           ensure_block(
               "kernel/reboot.c",
