@@ -229,6 +229,8 @@ jobs:
           void susfs_set_current_proc_umounted(void) {}
           void susfs_set_current_proc_umounted_for_zygote_next(void) {}
           void susfs_clear_current_proc_no_su(void) {}
+          bool susfs_is_current_proc_no_su(void) { return false; }
+          void susfs_set_current_proc_no_su(void) {}
           int susfs_parse_sus_path_app_strings(char *app_strings) { return 0; }
 
           void susfs_enable_log(void __user **user_info) {
@@ -278,14 +280,6 @@ jobs:
               print("[OK]   fs/susfs.c: BakaSU v4.2.0-rc3 SUSFS v2.0.0 compatibility shims")
           PYEOF
 
-          echo "--- Auditing missing susfs_* symbols in fs/susfs.c ---"
-          grep -ohE '\bsusfs_[a-zA-Z0-9_]+\b' drivers/kernelsu/ -r | sort -u | while read -r sym; do
-            if ! grep -qwE "\b${sym}\b" fs/susfs.c; then
-              echo "MISSING_IN_SUSFS_C: $sym"
-              grep -rnE "\b${sym}\b" drivers/kernelsu/ | head -n 3
-            fi
-          done
-
       - name: Prepare config (stock_dec6.config + BakaSU + SUSFS)
         run: |
           mkdir -p kernel/out
@@ -323,6 +317,7 @@ jobs:
             LLVM=1 \
             LLVM_IAS=1 \
             KCFLAGS="-Wno-declaration-after-statement" \
+            LDFLAGS="--error-limit=0" \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi-
 
@@ -350,5 +345,5 @@ jobs:
         if: steps.compile.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: RMX1801-BakaSU-SUSFS-AnyKernel3
+          name: RMX1801-4.19-BakaSU-SUSFS-AnyKernel3
           path: RMX1801-4.19-BakaSU-SUSFS-AnyKernel3.zip
