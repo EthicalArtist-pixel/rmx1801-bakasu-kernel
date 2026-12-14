@@ -13,26 +13,52 @@ jobs:
 
       - name: Install build dependencies
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex git gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi libelf-dev libssl-dev python3 unzip wget zip zstd
 
       - name: Clone RMX1801 4.19 kernel source (lineage-23.2) and verify OTG hooks
         run: |
+          set -euo pipefail
           git clone --depth=1 -b lineage-23.2 https://github.com/Realme-2-Pro-Resources/kernel_realme_sdm660-4.19.git kernel
           git -C kernel log -1 --oneline
           grep -rn "oppo_get_otg_switch_status" kernel/drivers/
 
-      - name: Download AOSP Clang toolchain
+      - name: Download and verify Clang toolchain
         run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          rm -rf clang clang.tar.gz
           mkdir -p clang
-          if wget -q "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r596125.tar.gz" -O clang.tar.gz; then
-            echo "Downloaded clang-r596125"
-          else
-            wget -q "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz" -O clang.tar.gz
-            echo "Downloaded clang-r547379 fallback"
+
+          URLS=(
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz"
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r510928.tar.gz"
+            "https://github.com/ZyCromerZ/Clang/releases/download/18.0.0-20240203/Clang-18.0.0-20240203.tar.gz"
+          )
+
+          DOWNLOADED=0
+          for url in "${URLS[@]}"; do
+            echo "Trying: $url"
+            if curl -fSL --retry 3 --retry-delay 2 -A "Mozilla/5.0" "$url" -o clang.tar.gz && gzip -t clang.tar.gz 2>/dev/null; then
+              echo "Verified archive from: $url"
+              DOWNLOADED=1
+              break
+            fi
+            rm -f clang.tar.gz
+          done
+
+          if [ "$DOWNLOADED" -ne 1 ]; then
+            echo "Failed to download a valid Clang archive from all sources." >&2
+            exit 1
           fi
+
           tar -xzf clang.tar.gz -C clang
           rm -f clang.tar.gz
+          CLANG_BIN="$(find "$GITHUB_WORKSPACE/clang" -maxdepth 3 -name "clang" -type f -executable | head -n 1)"
+          test -n "$CLANG_BIN"
+          export PATH="$(dirname "$CLANG_BIN"):$PATH"
+          clang --version | head -n 2
 
       - name: Integrate BakaSU and inline hooks (No SUSFS)
         run: |
@@ -112,7 +138,8 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/kernel/out"
           cp "$GITHUB_WORKSPACE/stock_dec6.config" "$GITHUB_WORKSPACE/kernel/out/.config"
           cd "$GITHUB_WORKSPACE/kernel"
-          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
+          CLANG_BIN="$(find "$GITHUB_WORKSPACE/clang" -maxdepth 3 -name "clang" -type f -executable | head -n 1)"
+          export PATH="$(dirname "$CLANG_BIN"):$PATH"
           ./scripts/config --file out/.config \
             -e KSU \
             -d KSU_SUSFS \
@@ -132,7 +159,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/kernel"
-          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
+          CLANG_BIN="$(find "$GITHUB_WORKSPACE/clang" -maxdepth 3 -name "clang" -type f -executable | head -n 1)"
+          export PATH="$(dirname "$CLANG_BIN"):$PATH"
           make -j$(nproc) O=out \
             ARCH=arm64 \
             SUBARCH=arm64 \
