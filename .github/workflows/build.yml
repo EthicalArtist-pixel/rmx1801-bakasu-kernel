@@ -112,14 +112,21 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/kernel/out"
           cp "$GITHUB_WORKSPACE/stock_dec6.config" "$GITHUB_WORKSPACE/kernel/out/.config"
           cd "$GITHUB_WORKSPACE/kernel"
+          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
           ./scripts/config --file out/.config \
             -e KSU \
             -d KSU_SUSFS \
-            -d KSU_MANUAL_HOOK \
             -d KSU_TRACEPOINT_HOOK \
+            -e KSU_MANUAL_HOOK \
             -d KPROBES
-          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
-          yes "" | make O=out ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1 oldconfig
+          make O=out ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          ./scripts/config --file out/.config \
+            -e KSU \
+            -d KSU_SUSFS \
+            -d KSU_TRACEPOINT_HOOK \
+            -e KSU_MANUAL_HOOK \
+            -d KPROBES
+          grep -E "^(CONFIG_KSU|CONFIG_KSU_MANUAL_HOOK|CONFIG_KSU_TRACEPOINT_HOOK|CONFIG_KSU_SUSFS)" out/.config || true
 
       - name: Compile kernel
         run: |
