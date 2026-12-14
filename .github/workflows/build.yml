@@ -11,33 +11,25 @@ jobs:
       - name: Checkout builder repo
         uses: actions/checkout@v4
 
-      - name: Inspect kernel branches, OTG hooks, BakaSU hooks, and 4 reject contexts
+      - name: Inspect BakaSU hook signatures and target files on kernel_realme_sdm660-4.19 (lineage-23.2)
         run: |
-          echo "=== Check kernel_realme_sdm660-4.19 (lineage-24.0) ==="
-          git ls-remote --heads https://github.com/Realme-2-Pro-Resources/kernel_realme_sdm660-4.19.git || true
-          git clone --depth=5 -b lineage-24.0 https://github.com/Realme-2-Pro-Resources/kernel_realme_sdm660-4.19.git kernel24 || true
-          if [ -d kernel24 ]; then
-            (cd kernel24 && git log -5 --oneline && grep -rn "oppo_get_otg_switch_status" . || true)
-          fi
-
-          echo "=== Check android_kernel_oppo_sdm660 (lineage-23.2) ==="
-          git clone --depth=5 -b lineage-23.2 https://github.com/Realme-2-Pro-Resources/android_kernel_oppo_sdm660.git kernel
-          (cd kernel && git log -5 --oneline && grep -rn "oppo_get_otg_switch_status" . || true)
-
-          echo "=== Inspect BakaSU repo ==="
+          git clone --depth=1 -b lineage-23.2 https://github.com/Realme-2-Pro-Resources/kernel_realme_sdm660-4.19.git kernel
           git clone --depth=1 https://github.com/Baka-SU/BakaSU.git bakasu
-          find bakasu/kernel -maxdepth 3 -not -path '*/.*'
-          cat bakasu/kernel/tools/inline_hook_check.mk || true
-          cat bakasu/kernel/Kconfig
+          git clone --depth=1 -b kernel-4.19 https://gitlab.com/simonpunk/susfs4ksu.git susfs4ksu
 
-          echo "=== Target file contexts in kernel (lineage-23.2) ==="
-          echo "--- fs/proc/cmdline.c ---"
-          cat kernel/fs/proc/cmdline.c
-          echo "--- fs/proc/task_mmu.c (1-35) ---"
-          sed -n '1,35p' kernel/fs/proc/task_mmu.c
-          echo "--- include/linux/mount.h (50-95) ---"
-          sed -n '50,95p' kernel/include/linux/mount.h
-          echo "--- fs/namespace.c (1-45 and 1015-1160) ---"
-          sed -n '1,45p' kernel/fs/namespace.c
+          echo "=== BakaSU manual_hook_check.mk & susfs_compat.mk ==="
+          cat bakasu/kernel/tools/manual_hook_check.mk
           echo "---"
-          sed -n '1015,1160p' kernel/fs/namespace.c
+          cat bakasu/kernel/tools/susfs_compat.mk
+
+          echo "=== Check if susfs4ksu patch already includes KSU hooks ==="
+          grep -n "ksu_handle_" susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
+
+          echo "=== Target hook locations in kernel ==="
+          grep -n -C 5 "SYSCALL_DEFINE3(setresuid" kernel/kernel/sys.c || grep -n -C 5 "__sys_setresuid" kernel/kernel/sys.c
+          grep -n -C 5 "do_execveat_common" kernel/fs/exec.c | head -n 30
+          grep -n -C 5 "do_faccessat" kernel/fs/open.c | head -n 25
+          grep -n -C 5 "ksys_read(" kernel/fs/read_write.c || grep -n -C 5 "SYSCALL_DEFINE3(read," kernel/fs/read_write.c
+          grep -n -C 5 "vfs_statx(" kernel/fs/stat.c | head -n 25
+          grep -n -C 5 "SYSCALL_DEFINE4(reboot" kernel/kernel/reboot.c
+          grep -n -C 5 "void input_event(" kernel/drivers/input/input.c
