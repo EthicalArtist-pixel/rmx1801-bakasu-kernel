@@ -14,7 +14,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev python3 unzip wget zip zstd
+          sudo apt-get install -y bc bison build-essential ccache curl flex git gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi libelf-dev libssl-dev python3 unzip wget zip zstd
 
       - name: Clone RMX1801 4.19 kernel source (lineage-23.2) and verify OTG hooks
         run: |
@@ -99,7 +99,7 @@ jobs:
                "susfs_last_fake_mnt_id++")
           ])
 
-          # 5. BakaSU SUSFS inline hooks
+          # 5. BakaSU SUSFS inline hooks (without banned legacy bool names)
           patch_file("kernel/sys.c", [
               ("ksu_handle_setresuid hook",
                "SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)\n{\n\treturn __sys_setresuid(ruid, euid, suid);\n}",
@@ -110,7 +110,7 @@ jobs:
           patch_file("fs/exec.c", [
               ("ksu_handle_execveat hook",
                "static int do_execveat_common(int fd, struct filename *filename,\n\t\t\t      struct user_arg_ptr argv,\n\t\t\t      struct user_arg_ptr envp,\n\t\t\t      int flags)\n{\n\treturn __do_execve_file(fd, filename, argv, envp, flags, NULL);",
-               "#ifdef CONFIG_KSU\nextern bool ksu_execveat_hook __read_mostly;\nextern __attribute__((hot, always_inline)) int ksu_handle_execve_sucompat(int *fd, struct filename **filename_ptr, void *__never_use_argv, void *__never_use_envp, int *__never_use_flags);\nextern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);\n#endif\n\nstatic int do_execveat_common(int fd, struct filename *filename,\n\t\t\t      struct user_arg_ptr argv,\n\t\t\t      struct user_arg_ptr envp,\n\t\t\t      int flags)\n{\n#ifdef CONFIG_KSU\n\tif (unlikely(ksu_execveat_hook))\n\t\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n\telse\n\t\tksu_handle_execve_sucompat(&fd, &filename, NULL, NULL, NULL);\n#endif\n\treturn __do_execve_file(fd, filename, argv, envp, flags, NULL);",
+               "#ifdef CONFIG_KSU\nextern __attribute__((hot, always_inline)) int ksu_handle_execve_sucompat(int *fd, struct filename **filename_ptr, void *__never_use_argv, void *__never_use_envp, int *__never_use_flags);\nextern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);\n#endif\n\nstatic int do_execveat_common(int fd, struct filename *filename,\n\t\t\t      struct user_arg_ptr argv,\n\t\t\t      struct user_arg_ptr envp,\n\t\t\t      int flags)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n#endif\n\treturn __do_execve_file(fd, filename, argv, envp, flags, NULL);",
                "ksu_handle_execveat")
           ])
 
@@ -124,7 +124,7 @@ jobs:
           patch_file("fs/read_write.c", [
               ("ksu_handle_sys_read hook",
                "SYSCALL_DEFINE3(read, unsigned int, fd, char __user *, buf, size_t, count)\n{",
-               "#ifdef CONFIG_KSU\nextern bool ksu_vfs_read_hook __read_mostly;\nextern int ksu_handle_sys_read(unsigned int fd, char __user **buf_ptr, size_t *count_ptr);\n#endif\n\nSYSCALL_DEFINE3(read, unsigned int, fd, char __user *, buf, size_t, count)\n{\n#ifdef CONFIG_KSU\n\tif (unlikely(ksu_vfs_read_hook))\n\t\tksu_handle_sys_read(fd, &buf, &count);\n#endif",
+               "#ifdef CONFIG_KSU\nextern int ksu_handle_sys_read(unsigned int fd, char __user **buf_ptr, size_t *count_ptr);\n#endif\n\nSYSCALL_DEFINE3(read, unsigned int, fd, char __user *, buf, size_t, count)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_sys_read(fd, &buf, &count);\n#endif",
                "ksu_handle_sys_read")
           ])
 
@@ -145,16 +145,17 @@ jobs:
           patch_file("drivers/input/input.c", [
               ("ksu_handle_input_handle_event hook",
                "void input_event(struct input_dev *dev,\n\t\t unsigned int type, unsigned int code, int value)\n{",
-               "#ifdef CONFIG_KSU\nextern bool ksu_input_hook __read_mostly;\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\n#endif\n\nvoid input_event(struct input_dev *dev,\n\t\t unsigned int type, unsigned int code, int value)\n{\n#ifdef CONFIG_KSU\n\tif (unlikely(ksu_input_hook))\n\t\tksu_handle_input_handle_event(&type, &code, &value);\n#endif",
+               "#ifdef CONFIG_KSU\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\n#endif\n\nvoid input_event(struct input_dev *dev,\n\t\t unsigned int type, unsigned int code, int value)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_input_handle_event(&type, &code, &value);\n#endif",
                "ksu_handle_input_handle_event")
           ])
           PYEOF
 
       - name: Prepare config (stock_dec6.config + BakaSU + SUSFS)
         run: |
-          cp stock_dec6.config kernel/.config
+          mkdir -p kernel/out
+          cp stock_dec6.config kernel/out/.config
           cd kernel
-          ./scripts/config --file .config \
+          ./scripts/config --file out/.config \
             -e KSU \
             -e KSU_SUSFS \
             -e KSU_SUSFS_SUS_PATH \
@@ -172,7 +173,6 @@ jobs:
             -d KPROBES
           export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
           yes "" | make O=out ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1 oldconfig
-          cp out/.config .config
 
       - name: Compile kernel
         id: compile
