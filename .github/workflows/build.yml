@@ -183,12 +183,45 @@ jobs:
               ("Bridge avc_log_spoofing", "susfs_set_avc_log_spoofing(arg);", "(void)arg;", None, True)
           ])
 
-          # 7. Implement the 7 SUSFS v2.0.0 symbols expected by BakaSU v4.2.0-rc3 in fs/susfs.c
+          # 7. Define SUSFS v2.0.0 structs/macros & symbols in fs/susfs.c for BakaSU v4.2.0-rc3
           with open("fs/susfs.c", "r", encoding="utf-8") as f:
               susfs_c = f.read()
 
           shim = """
-          /* BakaSU v4.2.0-rc3 SUSFS v2.0.0 compatibility shims */
+          /* BakaSU v4.2.0-rc3 SUSFS v2.0.0 compatibility structs, macros, and shims */
+          #ifndef SUSFS_MAX_VERSION_BUFSIZE
+          #define SUSFS_MAX_VERSION_BUFSIZE 256
+          #endif
+          #ifndef SUSFS_MAX_VARIANT_BUFSIZE
+          #define SUSFS_MAX_VARIANT_BUFSIZE 256
+          #endif
+          #ifndef SUSFS_VERSION
+          #define SUSFS_VERSION "v1.5.5"
+          #endif
+          #ifndef SUSFS_VARIANT
+          #define SUSFS_VARIANT "4.19-compat"
+          #endif
+
+          struct st_susfs_log {
+          \tbool enabled;
+          \tint err;
+          };
+
+          struct st_susfs_version {
+          \tchar susfs_version[SUSFS_MAX_VERSION_BUFSIZE];
+          \tint err;
+          };
+
+          struct st_susfs_variant {
+          \tchar susfs_variant[SUSFS_MAX_VARIANT_BUFSIZE];
+          \tint err;
+          };
+
+          struct st_susfs_enabled_features {
+          \tunsigned long enabled_features;
+          \tint err;
+          };
+
           void susfs_add_sus_avd_allowed_by_type(u32 source, u32 target, u16 tclass, u32 perm) {}
           void susfs_start_sdcard_monitor_fn(void) {}
           bool susfs_is_current_proc_umounted(void) { return false; }
@@ -199,7 +232,9 @@ jobs:
           \t\tinfo.err = -EFAULT;
           \t\tgoto out;
           \t}
+          #ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
           \tsusfs_is_log_enabled = info.enabled;
+          #endif
           \tinfo.err = 0;
           out:
           \tif (copy_to_user(&((struct st_susfs_log __user *)*user_info)->err, &info.err, sizeof(info.err)))
