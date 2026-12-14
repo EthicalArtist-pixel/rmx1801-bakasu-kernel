@@ -225,6 +225,11 @@ jobs:
           void susfs_add_sus_avd_allowed_by_type(u32 source, u32 target, u16 tclass, u32 perm) {}
           void susfs_start_sdcard_monitor_fn(void) {}
           bool susfs_is_current_proc_umounted(void) { return false; }
+          void susfs_extra_works(struct work_struct *work) {}
+          void susfs_set_current_proc_umounted(void) {}
+          void susfs_set_current_proc_umounted_for_zygote_next(void) {}
+          void susfs_clear_current_proc_no_su(void) {}
+          int susfs_parse_sus_path_app_strings(char *app_strings) { return 0; }
 
           void susfs_enable_log(void __user **user_info) {
           \tstruct st_susfs_log info = {0};
@@ -272,6 +277,14 @@ jobs:
                   f.write(susfs_c + "\n" + shim)
               print("[OK]   fs/susfs.c: BakaSU v4.2.0-rc3 SUSFS v2.0.0 compatibility shims")
           PYEOF
+
+          echo "--- Auditing missing susfs_* symbols in fs/susfs.c ---"
+          grep -ohE '\bsusfs_[a-zA-Z0-9_]+\b' drivers/kernelsu/ -r | sort -u | while read -r sym; do
+            if ! grep -qwE "\b${sym}\b" fs/susfs.c; then
+              echo "MISSING_IN_SUSFS_C: $sym"
+              grep -rnE "\b${sym}\b" drivers/kernelsu/ | head -n 3
+            fi
+          done
 
       - name: Prepare config (stock_dec6.config + BakaSU + SUSFS)
         run: |
