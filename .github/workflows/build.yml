@@ -82,11 +82,31 @@ jobs:
                "susfs_mnt_id_backup")
           ])
 
-          # 4. BakaSU SUSFS inline hooks (function-opening anchors verified in Run #9)
+          # 4. fs/namespace.c (The 4 rejected SUSFS hunks: #1, #7, #9, #10)
+          patch_file("fs/namespace.c", [
+              ("Hunk #1: namespace headers & ida",
+               "#include \"pnode.h\"\n#include \"internal.h\"",
+               "#if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_TRY_UMOUNT)\n#include <linux/susfs_def.h>\n#endif\n\n#include \"pnode.h\"\n#include \"internal.h\"\n\n#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\nextern bool susfs_is_current_ksu_domain(void);\nextern bool susfs_is_current_zygote_domain(void);\n\nstatic DEFINE_IDA(susfs_mnt_id_ida);\nstatic DEFINE_IDA(susfs_mnt_group_ida);\n\n#define CL_ZYGOTE_COPY_MNT_NS BIT(24)\n#define CL_COPY_MNT_NS BIT(25)\n#endif\n\n#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT\nextern void susfs_auto_add_sus_ksu_default_mount(const char __user *to_pathname);\nbool susfs_is_auto_add_sus_ksu_default_mount_enabled = true;\n#endif\n#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT\nextern int susfs_auto_add_sus_bind_mount(const char *pathname, struct path *path_target);\nbool susfs_is_auto_add_sus_bind_mount_enabled = true;\n#endif\n#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT\nextern void susfs_auto_add_try_umount_for_bind_mount(struct path *path);\nbool susfs_is_auto_add_try_umount_for_bind_mount_enabled = true;\n#endif",
+               "susfs_mnt_id_ida"),
+              ("Hunk #7: vfs_kern_mount susfs",
+               "mnt = alloc_vfsmnt(fc->source ?: \"none\");",
+               "#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n\tif (unlikely(susfs_is_current_ksu_domain())) {\n\t\tmnt = alloc_vfsmnt(fc->source ?: \"none\", true, 0);\n\t\tgoto bypass_orig_flow;\n\t}\n\tmnt = alloc_vfsmnt(fc->source ?: \"none\", false, 0);\nbypass_orig_flow:\n#else\n\tmnt = alloc_vfsmnt(fc->source ?: \"none\");\n#endif",
+               "susfs_is_current_ksu_domain()"),
+              ("Hunk #9: clone_mnt susfs alloc",
+               "static struct mount *clone_mnt(struct mount *old, struct dentry *root,\n\t\t\t\t\tint flag)\n{\n\tstruct super_block *sb = old->mnt.mnt_sb;\n\tstruct mount *mnt;\n\tint err;\n\n\tmnt = alloc_vfsmnt(old->mnt_devname);",
+               "static struct mount *clone_mnt(struct mount *old, struct dentry *root,\n\t\t\t\t\tint flag)\n{\n\tstruct super_block *sb = old->mnt.mnt_sb;\n\tstruct mount *mnt;\n\tint err;\n\n#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n\tbool is_current_ksu_domain = susfs_is_current_ksu_domain();\n\tbool is_current_zygote_domain = susfs_is_current_zygote_domain();\n\n\tif (unlikely(is_current_ksu_domain)) {\n\t\tif (!(flag & CL_COPY_MNT_NS)) {\n\t\t\tmnt = alloc_vfsmnt(old->mnt_devname, true, 0);\n\t\t\tgoto bypass_orig_flow;\n\t\t}\n\t\tmnt = alloc_vfsmnt(old->mnt_devname, true, old->mnt_id);\n\t\tif (mnt) {\n\t\t\tmnt->mnt.susfs_mnt_id_backup = DEFAULT_SUS_MNT_ID_FOR_KSU_PROC_UNSHARE;\n\t\t}\n\t\tgoto bypass_orig_flow;\n\t}\n\tif (likely(is_current_zygote_domain) && (old->mnt_id >= DEFAULT_SUS_MNT_ID)) {\n\t\tmnt = alloc_vfsmnt(old->mnt_devname, true, 0);\n\t\tgoto bypass_orig_flow;\n\t}\n\tif ((flag & CL_COPY_MNT_NS) && (old->mnt_id >= DEFAULT_SUS_MNT_ID)) {\n\t\tmnt = alloc_vfsmnt(old->mnt_devname, true, 0);\n\t\tgoto bypass_orig_flow;\n\t}\n\tmnt = alloc_vfsmnt(old->mnt_devname, false, 0);\nbypass_orig_flow:\n#else\n\tmnt = alloc_vfsmnt(old->mnt_devname);\n#endif",
+               "is_current_zygote_domain"),
+              ("Hunk #10: clone_mnt zygote reorder",
+               "\tmnt->mnt_mountpoint = mnt->mnt.mnt_root;\n\tmnt->mnt_parent = mnt;\n\tlock_mount_hash();",
+               "\tmnt->mnt_mountpoint = mnt->mnt.mnt_root;\n\tmnt->mnt_parent = mnt;\n\n#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n\tif (likely(is_current_zygote_domain) && !(flag & CL_ZYGOTE_COPY_MNT_NS)) {\n\t\tmnt->mnt.susfs_mnt_id_backup = mnt->mnt_id;\n\t\tmnt->mnt_id = current->susfs_last_fake_mnt_id++;\n\t}\n#endif\n\n\tlock_mount_hash();",
+               "susfs_last_fake_mnt_id++")
+          ])
+
+          # 5. BakaSU SUSFS inline hooks
           patch_file("kernel/sys.c", [
               ("ksu_handle_setresuid hook",
-               "SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)\n{\n\treturn __sys_setresuid(ruid, euid, suid);\n}",
-               "#ifdef CONFIG_KSU\nextern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);\n#endif\n\nSYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_setresuid(ruid, euid, suid);\n#endif\n\treturn __sys_setresuid(ruid, euid, suid);\n}",
+               "SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)\n{\n\treturn __sys_setresuid(ruid, euid, suid);",
+               "#ifdef CONFIG_KSU\nextern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);\n#endif\n\nSYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_setresuid(ruid, euid, suid);\n#endif\n\treturn __sys_setresuid(ruid, euid, suid);",
                "ksu_handle_setresuid")
           ])
 
@@ -132,7 +152,7 @@ jobs:
                "ksu_handle_input_handle_event")
           ])
 
-          # 5. Bridge BakaSU v2.0.0 supercall dispatch API to SUSFS v1.5.5 4.19 backend
+          # 6. Bridge BakaSU v2.0.0 supercall dispatch API to SUSFS v1.5.5 4.19 backend
           patch_file("include/linux/susfs_def.h", [
               ("SUSFS v2.0.0 magic & command IDs",
                "#endif // #ifndef KSU_SUSFS_DEF_H",
