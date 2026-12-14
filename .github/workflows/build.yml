@@ -45,12 +45,15 @@ jobs:
           def patch_file(path, replacements):
               with open(path, "r", encoding="utf-8") as f:
                   content = f.read()
-              for desc, old, new, guard in replacements:
-                  if guard in content:
+              for item in replacements:
+                  desc, old, new = item[0], item[1], item[2]
+                  guard = item[3] if len(item) > 3 else None
+                  replace_all = item[4] if len(item) > 4 else False
+                  if guard and guard in content:
                       print(f"[SKIP] {path}: {desc} already present")
                       continue
                   assert old in content, f"[FAIL] {path}: anchor not found for {desc}"
-                  content = content.replace(old, new, 1)
+                  content = content.replace(old, new) if replace_all else content.replace(old, new, 1)
                   print(f"[OK]   {path}: {desc}")
               with open(path, "w", encoding="utf-8") as f:
                   f.write(content)
@@ -99,7 +102,7 @@ jobs:
                "susfs_last_fake_mnt_id++")
           ])
 
-          # 5. BakaSU SUSFS inline hooks (without banned legacy bool names)
+          # 5. BakaSU SUSFS inline hooks (placed AFTER local variable declarations for C90)
           patch_file("kernel/sys.c", [
               ("ksu_handle_setresuid hook",
                "SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)\n{\n\treturn __sys_setresuid(ruid, euid, suid);\n}",
@@ -116,8 +119,8 @@ jobs:
 
           patch_file("fs/open.c", [
               ("ksu_handle_faccessat hook",
-               "long do_faccessat(int dfd, const char __user *filename, int mode)\n{",
-               "#ifdef CONFIG_KSU\nextern __attribute__((hot, always_inline)) int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);\n#endif\n\nlong do_faccessat(int dfd, const char __user *filename, int mode)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n#endif",
+               "long do_faccessat(int dfd, const char __user *filename, int mode)\n{\n\tconst struct cred *old_cred;\n\tstruct cred *override_cred;\n\tstruct path path;\n\tstruct inode *inode;\n\tint res;\n\tunsigned int lookup_flags = LOOKUP_FOLLOW;",
+               "#ifdef CONFIG_KSU\nextern __attribute__((hot, always_inline)) int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);\n#endif\n\nlong do_faccessat(int dfd, const char __user *filename, int mode)\n{\n\tconst struct cred *old_cred;\n\tstruct cred *override_cred;\n\tstruct path path;\n\tstruct inode *inode;\n\tint res;\n\tunsigned int lookup_flags = LOOKUP_FOLLOW;\n#ifdef CONFIG_KSU\n\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n#endif",
                "ksu_handle_faccessat")
           ])
 
@@ -130,23 +133,67 @@ jobs:
 
           patch_file("fs/stat.c", [
               ("ksu_handle_stat hook",
-               "int vfs_statx(int dfd, const char __user *filename, int flags,\n\t      struct kstat *stat, u32 request_mask)\n{",
-               "#ifdef CONFIG_KSU\nextern __attribute__((hot, always_inline)) int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);\nextern void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr);\n#endif\n\nint vfs_statx(int dfd, const char __user *filename, int flags,\n\t      struct kstat *stat, u32 request_mask)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_stat(&dfd, &filename, &flags);\n#endif",
+               "int vfs_statx(int dfd, const char __user *filename, int flags,\n\t      struct kstat *stat, u32 request_mask)\n{\n\tstruct path path;\n\tint error = -EINVAL;\n\tunsigned int lookup_flags = LOOKUP_FOLLOW | LOOKUP_AUTOMOUNT;",
+               "#ifdef CONFIG_KSU\nextern __attribute__((hot, always_inline)) int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);\nextern void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr);\n#endif\n\nint vfs_statx(int dfd, const char __user *filename, int flags,\n\t      struct kstat *stat, u32 request_mask)\n{\n\tstruct path path;\n\tint error = -EINVAL;\n\tunsigned int lookup_flags = LOOKUP_FOLLOW | LOOKUP_AUTOMOUNT;\n#ifdef CONFIG_KSU\n\tksu_handle_stat(&dfd, &filename, &flags);\n#endif",
                "ksu_handle_stat")
           ])
 
           patch_file("kernel/reboot.c", [
               ("ksu_handle_sys_reboot hook",
-               "SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,\n\t\tvoid __user *, arg)\n{",
-               "#ifdef CONFIG_KSU\nextern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);\n#endif\n\nSYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,\n\t\tvoid __user *, arg)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);\n#endif",
+               "SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,\n\t\tvoid __user *, arg)\n{\n\tstruct pid_namespace *pid_ns = task_active_pid_ns(current);\n\tchar buffer[256];\n\tint ret = 0;",
+               "#ifdef CONFIG_KSU\nextern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);\n#endif\n\nSYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,\n\t\tvoid __user *, arg)\n{\n\tstruct pid_namespace *pid_ns = task_active_pid_ns(current);\n\tchar buffer[256];\n\tint ret = 0;\n#ifdef CONFIG_KSU\n\tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);\n#endif",
                "ksu_handle_sys_reboot")
           ])
 
           patch_file("drivers/input/input.c", [
               ("ksu_handle_input_handle_event hook",
-               "void input_event(struct input_dev *dev,\n\t\t unsigned int type, unsigned int code, int value)\n{",
-               "#ifdef CONFIG_KSU\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\n#endif\n\nvoid input_event(struct input_dev *dev,\n\t\t unsigned int type, unsigned int code, int value)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_input_handle_event(&type, &code, &value);\n#endif",
+               "void input_event(struct input_dev *dev,\n\t\t unsigned int type, unsigned int code, int value)\n{\n\tunsigned long flags;",
+               "#ifdef CONFIG_KSU\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\n#endif\n\nvoid input_event(struct input_dev *dev,\n\t\t unsigned int type, unsigned int code, int value)\n{\n\tunsigned long flags;\n#ifdef CONFIG_KSU\n\tksu_handle_input_handle_event(&type, &code, &value);\n#endif",
                "ksu_handle_input_handle_event")
+          ])
+
+          # 6. Bridge BakaSU v2.0.0 supercall dispatch API to SUSFS v1.5.5 4.19 backend
+          patch_file("include/linux/susfs_def.h", [
+              ("SUSFS v2.0.0 magic & command IDs",
+               "#endif // #ifndef KSU_SUSFS_DEF_H",
+               """#ifndef SUSFS_MAGIC
+#define SUSFS_MAGIC 0xFAFA1122
+#endif
+#ifndef CMD_SUSFS_ADD_SUS_PATH_LOOP
+#define CMD_SUSFS_ADD_SUS_PATH_LOOP 0x55553
+#endif
+#ifndef CMD_SUSFS_SET_SUS_PATH_UID_FILTER
+#define CMD_SUSFS_SET_SUS_PATH_UID_FILTER 0x55554
+#endif
+#ifndef CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS
+#define CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS 0x55561
+#endif
+#ifndef CMD_SUSFS_ADD_SUS_MAP
+#define CMD_SUSFS_ADD_SUS_MAP 0x60020
+#endif
+#ifndef CMD_SUSFS_SET_PRIORITY_UID_FILTER
+#define CMD_SUSFS_SET_PRIORITY_UID_FILTER 0x60021
+#endif
+#ifndef CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING
+#define CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING 0x60010
+#endif
+#endif // #ifndef KSU_SUSFS_DEF_H""",
+               "SUSFS_MAGIC")
+          ])
+
+          patch_file("drivers/kernelsu/supercall/dispatch.c", [
+              ("Bridge add_sus_path", "susfs_add_sus_path(arg);", "susfs_add_sus_path(*arg);", None, True),
+              ("Bridge add_sus_path_loop", "susfs_add_sus_path_loop(arg);", "susfs_add_sus_path(*arg);", None, True),
+              ("Bridge set_sus_path_uid_filter", "susfs_set_sus_path_uid_filter(arg);", "(void)arg;", None, True),
+              ("Bridge hide_sus_mnts", "susfs_set_hide_sus_mnts_for_non_su_procs(arg);", "(void)arg;", None, True),
+              ("Bridge add_sus_kstat", "susfs_add_sus_kstat(arg);", "susfs_add_sus_kstat(*arg);", None, True),
+              ("Bridge update_sus_kstat", "susfs_update_sus_kstat(arg);", "susfs_update_sus_kstat(*arg);", None, True),
+              ("Bridge set_uname", "susfs_set_uname(arg);", "susfs_set_uname(*arg);", None, True),
+              ("Bridge set_cmdline", "susfs_set_cmdline_or_bootconfig(arg);", "susfs_set_cmdline_or_bootconfig(*arg);", None, True),
+              ("Bridge open_redirect", "susfs_add_open_redirect(arg);", "susfs_add_open_redirect(*arg);", None, True),
+              ("Bridge add_sus_map", "susfs_add_sus_map(arg);", "(void)arg;", None, True),
+              ("Bridge priority_uid_filter", "susfs_set_priority_uid_filter(arg);", "(void)arg;", None, True),
+              ("Bridge avc_log_spoofing", "susfs_set_avc_log_spoofing(arg);", "(void)arg;", None, True)
           ])
           PYEOF
 
@@ -166,8 +213,8 @@ jobs:
             -e KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
             -e KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
             -e KSU_SUSFS_OPEN_REDIRECT \
-            -e KSU_SUSFS_SUS_MAP \
-            -e KSU_SUSFS_PRIORITY_UID_FILTER \
+            -d KSU_SUSFS_SUS_MAP \
+            -d KSU_SUSFS_PRIORITY_UID_FILTER \
             -d KSU_MANUAL_HOOK \
             -d KSU_TRACEPOINT_HOOK \
             -d KPROBES
@@ -200,11 +247,12 @@ jobs:
       - name: Package AnyKernel3 zip if build succeeded
         if: steps.compile.outcome == 'success'
         run: |
+          ls -lh kernel/out/arch/arm64/boot/
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
           sed -i 's|block=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;|block=auto;|g' AnyKernel3/anykernel.sh
           sed -i 's/is_slot_device=0;/is_slot_device=auto;/g' AnyKernel3/anykernel.sh
-          cp kernel/out/arch/arm64/boot/Image.gz-dtb AnyKernel3/ || cp kernel/out/arch/arm64/boot/Image.gz AnyKernel3/
+          cp kernel/out/arch/arm64/boot/Image.gz-dtb AnyKernel3/ || cp kernel/out/arch/arm64/boot/Image.gz AnyKernel3/ || cp kernel/out/arch/arm64/boot/Image AnyKernel3/
           cd AnyKernel3
           zip -r9 ../RMX1801-4.19-BakaSU-SUSFS-AnyKernel3.zip * -x .git README.md *placeholder
 
