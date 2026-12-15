@@ -219,9 +219,6 @@ jobs:
           ls -lh kernel/out/arch/arm64/boot/Image.gz-dtb
           rm -rf AnyKernel3
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
-          mkdir -p AnyKernel3/ramdisk
-          printf 'on post-fs-data\n    exec u:r:su:s0 root root -- /data/adb/ksud post-fs-data\n\non property:sys.boot_completed=1\n    exec u:r:su:s0 root root -- /data/adb/ksud services\n' > AnyKernel3/ramdisk/init.ksu.rc
-          chmod 0750 AnyKernel3/ramdisk/init.ksu.rc
           cat << 'EOF' > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           ## osm0sis @ xda-developers
@@ -264,10 +261,3 @@ jobs:
           path: |
             RMX1801-4.19-BakaSU-AnyKernel3.zip
             kernel/out/.config
-```[cite: 1]
-
-3. Commit directly to `main`, open the **Actions** tab, and refresh the page[cite: 4].
-
-* **Verification:** The workflow title displays as **Build RMX1801 4.19 Kernel (BakaSU Only)** (not `.github/workflows/build.yml`), there are no `Invalid workflow file` annotations, and the **Run workflow** button appears on the right side of the Actions page[cite: 1, 3, 4].
-
-For general reference on triggering GitHub Actions workflows manually via `workflow_dispatch`, search YouTube for *"github actions workflow_dispatch run workflow button"*.
