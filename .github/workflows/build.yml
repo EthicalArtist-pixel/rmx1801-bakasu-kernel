@@ -1,4 +1,4 @@
-name: "Build RMX1801 4.19 Kernel (BakaSU Only)"
+name: Build RMX1801 4.19 Kernel (BakaSU Only)
 
 on:
   workflow_dispatch:
@@ -273,6 +273,10 @@ jobs:
             kernel/out/.config
 ```[cite: 1]
 
-* **Verification:** Commit this to `.github/workflows/build.yml` on `main`, open Actions, confirm there are **zero** `Invalid workflow file` annotations[cite: 3], run the workflow manually (`workflow_dispatch`)[cite: 1], and verify that `unzip -l` in the packaging step prints `ramdisk/init.ksu.rc`, `anykernel.sh`, and `Image.gz-dtb`.
+### Verification
 
-For general reference on GitHub Actions workflow syntax validation, search YouTube for *"github actions invalid workflow file yaml syntax error"*.
+1. Replace `.github/workflows/build.yml` on GitHub (`main` branch) and verify the GitHub web editor shows no syntax warnings.
+2. Run **Build RMX1801 4.19 Kernel (BakaSU Only)** manually via **Run workflow** (`workflow_dispatch`) without `Invalid workflow file` errors[cite: 1, 3].
+3. In the **Package flashable AnyKernel3 zip** step log, confirm `unzip -l` outputs `ramdisk/init.ksu.rc`, `anykernel.sh`, and `Image.gz-dtb`.
+
+For general reference on GitHub Actions YAML workflow syntax, see the official [GitHub Actions workflow syntax guide](https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions).
