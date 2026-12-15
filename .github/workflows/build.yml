@@ -1,4 +1,217 @@
-- name: Package flashable AnyKernel3 zip
+name: "Build RMX1801 4.19 Kernel (BakaSU Only)"
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout builder repo
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi libelf-dev libssl-dev python3 unzip wget zip zstd
+
+      - name: Clone RMX1801 4.19 kernel source (lineage-23.2) and verify OTG hooks
+        run: |
+          set -euo pipefail
+          git clone --depth=1 -b lineage-23.2 https://github.com/Realme-2-Pro-Resources/kernel_realme_sdm660-4.19.git kernel
+          git -C kernel log -1 --oneline
+          grep -rn "oppo_get_otg_switch_status" kernel/drivers/
+
+      - name: Download and verify Clang toolchain
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          rm -rf clang clang.tar.gz
+          mkdir -p clang
+
+          URLS=(
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz"
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r510928.tar.gz"
+            "https://github.com/ZyCromerZ/Clang/releases/download/18.0.0-20240203/Clang-18.0.0-20240203.tar.gz"
+          )
+
+          DOWNLOADED=0
+          for url in "${URLS[@]}"; do
+            echo "Trying: $url"
+            if curl -fSL --retry 3 --retry-delay 2 -A "Mozilla/5.0" "$url" -o clang.tar.gz && gzip -t clang.tar.gz 2>/dev/null; then
+              echo "Verified archive from: $url"
+              DOWNLOADED=1
+              break
+            fi
+            rm -f clang.tar.gz
+          done
+
+          if [ "$DOWNLOADED" -ne 1 ]; then
+            echo "Failed to download a valid Clang archive from all sources." >&2
+            exit 1
+          fi
+
+          tar -xzf clang.tar.gz -C clang
+          rm -f clang.tar.gz
+          CLANG_BIN="$(find "$GITHUB_WORKSPACE/clang" -maxdepth 3 -name "clang" -type f -executable | head -n 1)"
+          test -n "$CLANG_BIN"
+          export PATH="$(dirname "$CLANG_BIN"):$PATH"
+          clang --version | head -n 2
+
+      - name: Integrate BakaSU and audit manual hooks in one pass
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kernel"
+
+          curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash
+          echo "=== manual_hook_check.mk checks ==="
+          grep -rn "check_ksu_hook" KernelSU/ || true
+
+          python3 - << 'PYEOF'
+          import glob, re
+
+          def ensure_block(path, anchor, block, guard):
+              with open(path, "r", encoding="utf-8") as f:
+                  src = f.read()
+              if guard in src:
+                  print(f"[SKIP] {path}: {guard} already present")
+                  return
+              if anchor not in src:
+                  raise RuntimeError(f"[FAIL] {path}: missing anchor for {guard}")
+              src = src.replace(anchor, block, 1)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(src)
+              print(f"[OK]   {path}: applied {guard}")
+
+          ensure_block(
+              "kernel/sys.c",
+              "SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)\n{\n\treturn __sys_setresuid(ruid, euid, suid);",
+              "#ifdef CONFIG_KSU\nextern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);\n#endif\n\nSYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_setresuid(ruid, euid, suid);\n#endif\n\treturn __sys_setresuid(ruid, euid, suid);",
+              "ksu_handle_setresuid"
+          )
+
+          ensure_block(
+              "fs/exec.c",
+              "static int do_execveat_common(int fd, struct filename *filename,\n\t\t\t      struct user_arg_ptr argv,\n\t\t\t      struct user_arg_ptr envp,\n\t\t\t      int flags)\n{\n\treturn __do_execve_file(fd, filename, argv, envp, flags, NULL);",
+              "#ifdef CONFIG_KSU\nextern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);\n#endif\n\nstatic int do_execveat_common(int fd, struct filename *filename,\n\t\t\t      struct user_arg_ptr argv,\n\t\t\t      struct user_arg_ptr envp,\n\t\t\t      int flags)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n#endif\n\treturn __do_execve_file(fd, filename, argv, envp, flags, NULL);",
+              "ksu_handle_execveat"
+          )
+
+          ensure_block(
+              "fs/open.c",
+              "long do_faccessat(int dfd, const char __user *filename, int mode)\n{",
+              "#ifdef CONFIG_KSU\nextern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);\n#endif\n\nlong do_faccessat(int dfd, const char __user *filename, int mode)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n#endif",
+              "ksu_handle_faccessat"
+          )
+
+          ensure_block(
+              "fs/read_write.c",
+              "SYSCALL_DEFINE3(read, unsigned int, fd, char __user *, buf, size_t, count)\n{",
+              "#ifdef CONFIG_KSU\nextern int ksu_handle_sys_read(unsigned int fd, char __user **buf_ptr, size_t *count_ptr);\n#endif\n\nSYSCALL_DEFINE3(read, unsigned int, fd, char __user *, buf, size_t, count)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_sys_read(fd, &buf, &count);\n#endif",
+              "ksu_handle_sys_read"
+          )
+
+          ensure_block(
+              "fs/stat.c",
+              "int vfs_statx(int dfd, const char __user *filename, int flags,\n\t      struct kstat *stat, u32 request_mask)\n{",
+              "#ifdef CONFIG_KSU\nextern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);\n#endif\n\nint vfs_statx(int dfd, const char __user *filename, int flags,\n\t      struct kstat *stat, u32 request_mask)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_stat(&dfd, &filename, &flags);\n#endif",
+              "ksu_handle_stat(&dfd, &filename, &flags)"
+          )
+
+          def ensure_stat_ret_hook(func_name):
+              sig_re = re.compile(
+                  r"(?:extern\s+|static\s+|__attribute__\s*\(\([^;]*\)\)\s*)*"
+                  r"(void|int|long)\s+\*?\s*\b" + re.escape(func_name) + r"\s*\(([^;{}]*)\)\s*[;\{]",
+                  re.MULTILINE,
+              )
+              for p in glob.glob("KernelSU/**/*.[ch]", recursive=True):
+                  with open(p, "r", encoding="utf-8", errors="ignore") as f:
+                      txt = f.read()
+                  m = sig_re.search(txt)
+                  if m:
+                      ret_type = m.group(1)
+                      args_part = " ".join(m.group(2).split())
+                      decl = f"extern {ret_type} {func_name}({args_part});\n"
+                      params = [x.strip() for x in args_part.split(",") if x.strip() and x.strip() != "void"]
+                      zero_args = ["NULL" if ("*" in prm or "[" in prm) else "0" for prm in params]
+                      call_line = f"\t{func_name}({', '.join(zero_args)});"
+                      print(f"[INFO] {func_name} in {p}: {decl.strip()} -> {call_line.strip()}")
+                      ensure_block(
+                          "fs/stat.c",
+                          "int vfs_statx(int dfd, const char __user *filename, int flags,\n\t      struct kstat *stat, u32 request_mask)\n{",
+                          f"{decl}\nint vfs_statx(int dfd, const char __user *filename, int flags,\n\t      struct kstat *stat, u32 request_mask)\n{{",
+                          decl.strip()
+                      )
+                      ensure_block(
+                          "fs/stat.c",
+                          "\tksu_handle_stat(&dfd, &filename, &flags);",
+                          f"\tksu_handle_stat(&dfd, &filename, &flags);\n{call_line}",
+                          f"{func_name}("
+                      )
+                      return
+              print(f"[WARN] {func_name} not found in KernelSU/")
+
+          ensure_stat_ret_hook("ksu_handle_newfstat_ret")
+          ensure_stat_ret_hook("ksu_handle_fstat64_ret")
+
+          ensure_block(
+              "kernel/reboot.c",
+              "SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,\n\t\tvoid __user *, arg)\n{",
+              "#ifdef CONFIG_KSU\nextern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);\n#endif\n\nSYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,\n\t\tvoid __user *, arg)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);\n#endif",
+              "ksu_handle_sys_reboot"
+          )
+
+          ensure_block(
+              "drivers/input/input.c",
+              "void input_event(struct input_dev *dev,\n\t\t unsigned int type, unsigned int code, int value)\n{",
+              "#ifdef CONFIG_KSU\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\n#endif\n\nvoid input_event(struct input_dev *dev,\n\t\t unsigned int type, unsigned int code, int value)\n{\n#ifdef CONFIG_KSU\n\tksu_handle_input_handle_event(&type, &code, &value);\n#endif",
+              "ksu_handle_input_handle_event"
+          )
+          PYEOF
+
+      - name: Prepare kernel config from stock_dec6.config
+        run: |
+          set -euo pipefail
+          test -f "$GITHUB_WORKSPACE/stock_dec6.config"
+          mkdir -p "$GITHUB_WORKSPACE/kernel/out"
+          cp "$GITHUB_WORKSPACE/stock_dec6.config" "$GITHUB_WORKSPACE/kernel/out/.config"
+          cd "$GITHUB_WORKSPACE/kernel"
+          CLANG_BIN="$(find "$GITHUB_WORKSPACE/clang" -maxdepth 3 -name "clang" -type f -executable | head -n 1)"
+          export PATH="$(dirname "$CLANG_BIN"):$PATH"
+          ./scripts/config --file out/.config \
+            -e KSU \
+            -d KSU_SUSFS \
+            -d KSU_TRACEPOINT_HOOK \
+            -e KSU_MANUAL_HOOK \
+            -d KPROBES
+          make O=out ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          ./scripts/config --file out/.config \
+            -e KSU \
+            -d KSU_SUSFS \
+            -d KSU_TRACEPOINT_HOOK \
+            -e KSU_MANUAL_HOOK \
+            -d KPROBES
+          grep -E "^(CONFIG_KSU|CONFIG_KSU_MANUAL_HOOK|CONFIG_KSU_TRACEPOINT_HOOK|CONFIG_KSU_SUSFS)" out/.config || true
+
+      - name: Compile kernel
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kernel"
+          CLANG_BIN="$(find "$GITHUB_WORKSPACE/clang" -maxdepth 3 -name "clang" -type f -executable | head -n 1)"
+          export PATH="$(dirname "$CLANG_BIN"):$PATH"
+          make -j$(nproc) O=out \
+            ARCH=arm64 \
+            SUBARCH=arm64 \
+            CC=clang \
+            LLVM=1 \
+            LLVM_IAS=1 \
+            KCFLAGS="-Wno-declaration-after-statement" \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+
+      - name: Package flashable AnyKernel3 zip
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE"
@@ -50,3 +263,16 @@
           cd AnyKernel3
           zip -r9 "$GITHUB_WORKSPACE/RMX1801-4.19-BakaSU-AnyKernel3.zip" . -x ".git/*" "README.md" "*placeholder"
           unzip -l "$GITHUB_WORKSPACE/RMX1801-4.19-BakaSU-AnyKernel3.zip" | grep -E "init\.ksu\.rc|anykernel\.sh|Image\.gz-dtb"
+
+      - name: Upload flashable AnyKernel3 zip and config artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RMX1801-4.19-BakaSU-AnyKernel3
+          path: |
+            RMX1801-4.19-BakaSU-AnyKernel3.zip
+            kernel/out/.config
+```[cite: 1]
+
+* **Verification:** Commit this to `.github/workflows/build.yml` on `main`, open Actions, confirm there are **zero** `Invalid workflow file` annotations[cite: 3], run the workflow manually (`workflow_dispatch`)[cite: 1], and verify that `unzip -l` in the packaging step prints `ramdisk/init.ksu.rc`, `anykernel.sh`, and `Image.gz-dtb`.
+
+For general reference on GitHub Actions workflow syntax validation, search YouTube for *"github actions invalid workflow file yaml syntax error"*.
