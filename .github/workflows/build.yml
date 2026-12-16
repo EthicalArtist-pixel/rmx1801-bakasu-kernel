@@ -256,6 +256,7 @@ jobs:
           cp kernel/out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
           cd AnyKernel3
           zip -r9 "$GITHUB_WORKSPACE/RMX1801-4.19-BakaSU-AnyKernel3.zip" . -x ".git/*" "README.md" "*placeholder"
+          unzip -l "$GITHUB_WORKSPACE/RMX1801-4.19-BakaSU-AnyKernel3.zip" | grep -E "init\.ksu\.rc|anykernel\.sh|Image\.gz-dtb"
 
       - name: Upload flashable AnyKernel3 zip and config artifact
         uses: actions/upload-artifact@v4
